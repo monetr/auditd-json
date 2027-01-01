@@ -11,14 +11,14 @@ import (
 func TestRecordObject(t *testing.T) {
 	t.Run("sudo command", func(t *testing.T) {
 		item, err := parseRecord(
-			`type=USER_CMD msg=audit(1798782053.770:139343): pid=1067766 uid=1000 msg='cwd="/home/monetr" cmd=2F62696E2F7368202D63206563686F2022612062222031323E2631 exe="/usr/bin/sudo" terminal=? res=success'` + "\x1d" + `UID="monetr" AUID="monetr"`,
+			`type=USER_CMD msg=audit(1798782053.770:139343): pid=1067766 uid=1000 msg='cwd="/home/deploy" cmd=2F62696E2F7368202D63206563686F2022612062222031323E2631 exe="/usr/bin/sudo" terminal=? res=success'` + "\x1d" + `UID="deploy" AUID="deploy"`,
 		)
 		require.NoError(t, err, "must parse record")
 		truncated := false
 		result := string(appendObject(nil, recordObject(item, &truncated)))
 		assert.Equal(
 			t,
-			`{"pid":"1067766","uid":"1000","cwd":"/home/monetr","cmd":"/bin/sh -c echo \"a b\" 12>&1","exe":"/usr/bin/sudo","terminal":"?","res":"success","UID":"monetr","AUID":"monetr"}`,
+			`{"pid":"1067766","uid":"1000","cwd":"/home/deploy","cmd":"/bin/sh -c echo \"a b\" 12>&1","exe":"/usr/bin/sudo","terminal":"?","res":"success","UID":"deploy","AUID":"deploy"}`,
 			result,
 			"should decode the hex cmd",
 		)
@@ -86,16 +86,16 @@ func TestRecordObject(t *testing.T) {
 	})
 
 	t.Run("multiple keys", func(t *testing.T) {
-		// exec_tmp 0x01 sbin_susp
+		// rule_tmp 0x01 rule_exec
 		item, err := parseRecord(
-			`type=SYSCALL msg=audit(1.2:3): key=657865635F746D70017362696E5F73757370`,
+			`type=SYSCALL msg=audit(1.2:3): key=72756C655F746D700172756C655F65786563`,
 		)
 		require.NoError(t, err, "must parse record")
 		truncated := false
 		result := string(appendObject(nil, recordObject(item, &truncated)))
 		assert.Equal(
 			t,
-			`{"key":"exec_tmp,sbin_susp"}`,
+			`{"key":"rule_tmp,rule_exec"}`,
 			result,
 			"should join the keys with a comma",
 		)
@@ -103,14 +103,14 @@ func TestRecordObject(t *testing.T) {
 
 	t.Run("proctitle", func(t *testing.T) {
 		item, err := parseRecord(
-			`type=PROCTITLE msg=audit(1798782842.434:140722): proctitle=69707461626C6573002D770035002D53004B5542452D4B5542454C45542D43414E415259002D74006D616E676C65`,
+			`type=PROCTITLE msg=audit(1798782842.434:140722): proctitle=69707461626C6573002D770035002D530053414D504C452D434841494E2D43414E415259002D74006D616E676C65`,
 		)
 		require.NoError(t, err, "must parse record")
 		truncated := false
 		result := string(appendObject(nil, recordObject(item, &truncated)))
 		assert.Equal(
 			t,
-			`{"argv":["iptables","-w","5","-S","KUBE-KUBELET-CANARY","-t","mangle"],"cmdline":"iptables -w 5 -S KUBE-KUBELET-CANARY -t mangle"}`,
+			`{"argv":["iptables","-w","5","-S","SAMPLE-CHAIN-CANARY","-t","mangle"],"cmdline":"iptables -w 5 -S SAMPLE-CHAIN-CANARY -t mangle"}`,
 			result,
 			"should split proctitle into arguments",
 		)

@@ -14,6 +14,7 @@ GOTOOLCHAIN = "local"
 
 [tools]
 golangci-lint = "2.16.0"
+gotestsum = "1.13.0"
 
 [tasks.build]
 description = "Build the auditd-json binary into build/auditd-json"
@@ -22,9 +23,16 @@ env = { CGO_ENABLED = "0" }
 run = 'go build -trimpath -ldflags="-s -w" -o "${usage_output}" ./cmd/auditd-json'
 
 [tasks.test]
-description = "Run the Go tests"
+description = "Run the Go tests through gotestsum"
 usage = 'flag "--race" help="Run with the race detector"'
-run = 'go test ${usage_race:+-race} ./...'
+# gotestsum only colors its output when it is writing to a terminal.
+raw = true
+# On GitHub Actions gotestsum swaps testname for its github-actions format,
+# which prints every test's output in a collapsed group even when it passes.
+# Hiding GITHUB_ACTIONS keeps testname, which only prints output for failures,
+# and since that also turns off its CI color detection, color is forced back on
+# there.
+run = 'env -u GITHUB_ACTIONS gotestsum ${GITHUB_ACTIONS:+--no-color=false} --format testname -- ${usage_race:+-race} ./...'
 
 [tasks.lint]
 description = "Check gofmt, go vet, golangci-lint and that go.mod is tidy"

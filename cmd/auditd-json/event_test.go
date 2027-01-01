@@ -11,7 +11,7 @@ import (
 func TestBuildEvent(t *testing.T) {
 	t.Run("execve", func(t *testing.T) {
 		lines := []string{
-			`type=SYSCALL msg=audit(1798779962.435:132552): arch=c000003e syscall=59 success=yes items=2 comm="iptables" key="sbin_susp"` + "\x1d" + `ARCH=x86_64 SYSCALL=execve`,
+			`type=SYSCALL msg=audit(1798779962.435:132552): arch=c000003e syscall=59 success=yes items=2 comm="iptables" key="rule_exec"` + "\x1d" + `ARCH=x86_64 SYSCALL=execve`,
 			`type=EXECVE msg=audit(1798779962.435:132552): argc=3 a0="iptables" a1="-w" a2="5"`,
 			`type=PATH msg=audit(1798779962.435:132552): item=0 name="/usr/sbin/iptables"` + "\x1d" + `OUID="root"`,
 			`type=PATH msg=audit(1798779962.435:132552): item=1 name="/lib64/ld-linux-x86-64.so.2"`,
@@ -27,8 +27,8 @@ func TestBuildEvent(t *testing.T) {
 		result := string(
 			appendObject(nil, buildEvent(records, false, &stats{})),
 		)
-		expected := `{"id":"1798779962.435:132552","time":"2027-01-01T05:06:02.435Z","serial":"132552","type":"SYSCALL","key":"sbin_susp","records":5,` +
-			`"SYSCALL":{"arch":"c000003e","syscall":"59","success":"yes","items":"2","comm":"iptables","key":"sbin_susp","ARCH":"x86_64","SYSCALL":"execve"},` +
+		expected := `{"id":"1798779962.435:132552","time":"2027-01-01T05:06:02.435Z","serial":"132552","type":"SYSCALL","key":"rule_exec","records":5,` +
+			`"SYSCALL":{"arch":"c000003e","syscall":"59","success":"yes","items":"2","comm":"iptables","key":"rule_exec","ARCH":"x86_64","SYSCALL":"execve"},` +
 			`"EXECVE":{"argc":"3","argv":["iptables","-w","5"],"cmdline":"iptables -w 5"},` +
 			`"PATH":[{"item":"0","name":"/usr/sbin/iptables","OUID":"root"},{"item":"1","name":"/lib64/ld-linux-x86-64.so.2"}],` +
 			`"PROCTITLE":{"argv":["iptables","-w","5"],"cmdline":"iptables -w 5"}}`
@@ -115,7 +115,7 @@ func TestBuildEvent(t *testing.T) {
 
 	t.Run("node and late", func(t *testing.T) {
 		item, err := parseRecord(
-			`node=monetr-a type=BPF msg=audit(1.2:3): prog-id=1 op=LOAD`,
+			`node=node-a type=BPF msg=audit(1.2:3): prog-id=1 op=LOAD`,
 		)
 		require.NoError(t, err, "must parse record")
 
@@ -124,7 +124,7 @@ func TestBuildEvent(t *testing.T) {
 		)
 		assert.Equal(
 			t,
-			`{"id":"1.2:3","time":"1970-01-01T00:00:01.002Z","serial":"3","node":"monetr-a","type":"BPF","records":1,"late":true,"BPF":{"prog-id":"1","op":"LOAD"}}`,
+			`{"id":"1.2:3","time":"1970-01-01T00:00:01.002Z","serial":"3","node":"node-a","type":"BPF","records":1,"late":true,"BPF":{"prog-id":"1","op":"LOAD"}}`,
 			result,
 			"should have the node and the late flag",
 		)

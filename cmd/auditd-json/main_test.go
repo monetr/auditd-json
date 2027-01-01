@@ -2,12 +2,41 @@ package main
 
 import (
 	"bytes"
+	"net"
 	"os/exec"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+// ListenNotify points NOTIFY_SOCKET at a datagram socket at path (a file, or
+// "@name" for an abstract socket) and returns the messages sent to it.
+func ListenNotify(t *testing.T, path string) <-chan string {
+	t.Helper()
+	listener, err := net.ListenUnixgram("unixgram", &net.UnixAddr{
+		Name: path,
+		Net:  "unixgram",
+	})
+	require.NoError(t, err, "must listen on the notify socket")
+	t.Cleanup(func() { listener.Close() })
+	t.Setenv("NOTIFY_SOCKET", path)
+
+	messages := make(chan string, 1000)
+	go func() {
+		buffer := make([]byte, 256)
+		for {
+			n, err := listener.Read(buffer)
+			if err != nil {
+				return
+			}
+
+			messages <- string(buffer[:n])
+		}
+	}()
+
+	return messages
+}
 
 // ReadLines reads from input until it gets to the end and returns every line
 // it got. Each read is a second after the last check so rotation checks

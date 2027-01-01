@@ -10,7 +10,7 @@ import (
 
 func TestParseRecord(t *testing.T) {
 	t.Run("syscall with enriched fields", func(t *testing.T) {
-		line := `type=SYSCALL msg=audit(1798782842.434:140722): arch=c000003e syscall=59 success=yes exit=0 a0=989863b0150 items=3 tty=(none) comm="iptables" exe="/usr/sbin/xtables-nft-multi" key="sbin_susp"` + "\x1d" + `ARCH=x86_64 SYSCALL=execve AUID="unset" UID="root"`
+		line := `type=SYSCALL msg=audit(1798782842.434:140722): arch=c000003e syscall=59 success=yes exit=0 a0=989863b0150 items=3 tty=(none) comm="iptables" exe="/usr/sbin/xtables-nft-multi" key="rule_exec"` + "\x1d" + `ARCH=x86_64 SYSCALL=execve AUID="unset" UID="root"`
 		result, err := parseRecord(line)
 		assert.NoError(t, err, "must parse record")
 		assert.Equal(t, "SYSCALL", result.kind, "should have the type")
@@ -74,7 +74,7 @@ func TestParseRecord(t *testing.T) {
 			},
 			{
 				key:    "key",
-				value:  "sbin_susp",
+				value:  "rule_exec",
 				quoted: true,
 			},
 		}, result.fields, "should have the raw fields")
@@ -145,7 +145,7 @@ func TestParseRecord(t *testing.T) {
 	})
 
 	t.Run("user command msg", func(t *testing.T) {
-		line := `type=USER_CMD msg=audit(1798782053.770:139343): pid=1067766 uid=1000 auid=1000 ses=464 subj=unconfined msg='cwd="/home/monetr" cmd=2F62696E2F7368 exe="/usr/bin/sudo" terminal=? res=success'` + "\x1d" + `UID="monetr" AUID="monetr"`
+		line := `type=USER_CMD msg=audit(1798782053.770:139343): pid=1067766 uid=1000 auid=1000 ses=464 subj=unconfined msg='cwd="/home/deploy" cmd=2F62696E2F7368 exe="/usr/bin/sudo" terminal=? res=success'` + "\x1d" + `UID="deploy" AUID="deploy"`
 		result, err := parseRecord(line)
 		assert.NoError(t, err, "must parse record")
 		keys := make([]string, 0, len(result.fields))
@@ -201,10 +201,10 @@ func TestParseRecord(t *testing.T) {
 
 	t.Run("node prefix", func(t *testing.T) {
 		result, err := parseRecord(
-			`node=monetr-a type=BPF msg=audit(1798780807.366:137096): prog-id=1446 op=UNLOAD`,
+			`node=node-a type=BPF msg=audit(1798780807.366:137096): prog-id=1446 op=UNLOAD`,
 		)
 		assert.NoError(t, err, "must parse record")
-		assert.Equal(t, "monetr-a", result.node, "should have the node")
+		assert.Equal(t, "node-a", result.node, "should have the node")
 		assert.Equal(
 			t,
 			"BPF",
@@ -294,13 +294,13 @@ func TestParseRecord(t *testing.T) {
 
 func FuzzParseRecord(f *testing.F) {
 	f.Add(
-		`type=SYSCALL msg=audit(1798782842.434:140722): arch=c000003e syscall=59 success=yes comm="iptables" key="sbin_susp"` + "\x1d" + `ARCH=x86_64 SYSCALL=execve`,
+		`type=SYSCALL msg=audit(1798782842.434:140722): arch=c000003e syscall=59 success=yes comm="iptables" key="rule_exec"` + "\x1d" + `ARCH=x86_64 SYSCALL=execve`,
 	)
 	f.Add(
 		`type=SOCKADDR msg=audit(1798780395.878:132899): saddr=100000000000000000000000` + "\x1d" + `SADDR={ saddr_fam=netlink nlnk-fam=16 nlnk-pid=0 }`,
 	)
 	f.Add(
-		`type=USER_CMD msg=audit(1798782053.770:139343): pid=1 uid=1000 msg='cwd="/home/monetr" cmd=2F62696E2F7368 exe="/usr/bin/sudo" terminal=? res=success'` + "\x1d" + `UID="monetr"`,
+		`type=USER_CMD msg=audit(1798782053.770:139343): pid=1 uid=1000 msg='cwd="/home/deploy" cmd=2F62696E2F7368 exe="/usr/bin/sudo" terminal=? res=success'` + "\x1d" + `UID="deploy"`,
 	)
 	f.Add(
 		`type=EXECVE msg=audit(1.2:3): argc=2 a0="ls" a1_len=4 a1[0]=41 a1[1]=424344`,
@@ -326,7 +326,7 @@ func FuzzParseRecord(f *testing.F) {
 }
 
 func BenchmarkParseRecord(bench *testing.B) {
-	line := `type=SYSCALL msg=audit(1798782842.434:140722): arch=c000003e syscall=59 success=yes exit=0 a0=989863b0150 a1=9898832fc80 a2=9898b2b4d20 a3=0 items=3 ppid=1741 pid=1103363 auid=4294967295 uid=0 gid=0 euid=0 suid=0 fsuid=0 egid=0 sgid=0 fsgid=0 tty=(none) ses=4294967295 comm="iptables" exe="/usr/sbin/xtables-nft-multi" subj=unconfined key="sbin_susp"` + "\x1d" + `ARCH=x86_64 SYSCALL=execve AUID="unset" UID="root" GID="root" EUID="root" SUID="root" FSUID="root" EGID="root" SGID="root" FSGID="root"`
+	line := `type=SYSCALL msg=audit(1798782842.434:140722): arch=c000003e syscall=59 success=yes exit=0 a0=989863b0150 a1=9898832fc80 a2=9898b2b4d20 a3=0 items=3 ppid=1741 pid=1103363 auid=4294967295 uid=0 gid=0 euid=0 suid=0 fsuid=0 egid=0 sgid=0 fsgid=0 tty=(none) ses=4294967295 comm="iptables" exe="/usr/sbin/xtables-nft-multi" subj=unconfined key="rule_exec"` + "\x1d" + `ARCH=x86_64 SYSCALL=execve AUID="unset" UID="root" GID="root" EUID="root" SUID="root" FSUID="root" EGID="root" SGID="root" FSGID="root"`
 	bench.SetBytes(int64(len(line)))
 	for bench.Loop() {
 		item, err := parseRecord(line)

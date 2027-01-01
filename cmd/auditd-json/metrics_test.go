@@ -1,11 +1,17 @@
 package main
 
 import (
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestMetrics(t *testing.T) {
@@ -50,5 +56,33 @@ auditd_json_lag_bytes 0
 		)
 		assert.NoError(t, err, "should serve the latest snapshot")
 		assert.Equal(t, len(exported), testutil.CollectAndCount(exporter), "should serve every metric")
+	})
+
+	t.Run("server", func(t *testing.T) {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err, "must listen")
+		exporter := &metrics{}
+		exporter.publish(snapshot{
+			stats: stats{
+				eventsWritten: 3,
+			},
+		})
+		stop := serveMetrics(slog.New(slog.NewTextHandler(io.Discard, nil)), listener, exporter)
+
+		client := &http.Client{Timeout: 5 * time.Second}
+		url := "http://" + listener.Addr().String() + "/metrics"
+		response, err := client.Get(url)
+		require.NoError(t, err, "must scrape")
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		require.NoError(t, err, "must read the scrape")
+		assert.Equal(t, http.StatusOK, response.StatusCode, "should serve metrics")
+		assert.Contains(t, string(body), "auditd_json_events_written_total 3\n", "should serve our metrics")
+		assert.Contains(t, string(body), "go_gc_gomemlimit_bytes", "should serve the Go runtime metrics")
+		assert.Contains(t, string(body), "process_resident_memory_bytes", "should serve the process metrics")
+
+		stop()
+		_, err = client.Get(url)
+		assert.Error(t, err, "should stop serving")
 	})
 }

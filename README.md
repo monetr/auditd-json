@@ -16,12 +16,12 @@ One event per line, pretty printed here:
   "time": "2027-01-01T05:06:02.435Z",
   "serial": "132552",
   "type": "SYSCALL",
-  "key": "sbin_susp",
+  "key": "rule_exec",
   "records": 5,
   "SYSCALL": {"syscall": "59", "comm": "iptables", "exe": "/usr/sbin/xtables-nft-multi", "SYSCALL": "execve", "UID": "root"},
-  "EXECVE": {"argc": "7", "argv": ["iptables", "-w", "5", "-S", "KUBE-KUBELET-CANARY", "-t", "mangle"], "cmdline": "iptables -w 5 -S KUBE-KUBELET-CANARY -t mangle"},
+  "EXECVE": {"argc": "7", "argv": ["iptables", "-w", "5", "-S", "SAMPLE-CHAIN-CANARY", "-t", "mangle"], "cmdline": "iptables -w 5 -S SAMPLE-CHAIN-CANARY -t mangle"},
   "PATH": [{"item": "0", "name": "/usr/sbin/iptables"}, {"item": "1", "name": "/lib64/ld-linux-x86-64.so.2"}],
-  "PROCTITLE": {"argv": ["iptables", "-w", "5", "-S", "KUBE-KUBELET-CANARY", "-t", "mangle"], "cmdline": "iptables -w 5 -S KUBE-KUBELET-CANARY -t mangle"}
+  "PROCTITLE": {"argv": ["iptables", "-w", "5", "-S", "SAMPLE-CHAIN-CANARY", "-t", "mangle"], "cmdline": "iptables -w 5 -S SAMPLE-CHAIN-CANARY -t mangle"}
 }
 ```
 
