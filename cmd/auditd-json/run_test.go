@@ -157,9 +157,20 @@ func TestRun(t *testing.T) {
 		require.NotNil(t, saved, "must have saved a position")
 		assert.Equal(t, info.Size(), saved.offset, "should save the end of the audit log on shutdown")
 
+		// The socket is read on another goroutine, so the last messages can
+		// still be on their way after run returns.
 		var received []string
-		for len(messages) > 0 {
-			received = append(received, <-messages)
+	Receive:
+		for {
+			select {
+			case message := <-messages:
+				received = append(received, message)
+				if message == "STOPPING=1" {
+					break Receive
+				}
+			case <-time.After(5 * time.Second):
+				break Receive
+			}
 		}
 
 		require.NotEmpty(t, received, "must notify systemd")

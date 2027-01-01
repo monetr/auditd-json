@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,7 +27,7 @@ func TestBuildEvent(t *testing.T) {
 		}
 
 		result := string(
-			appendObject(nil, buildEvent(records, false, &stats{})),
+			appendObject(nil, buildEvent(records, 0, false, &stats{})),
 		)
 		expected := `{"id":"1798779962.435:132552","time":"2027-01-01T05:06:02.435Z","serial":"132552","type":"SYSCALL","key":"rule_exec","records":5,` +
 			`"SYSCALL":{"arch":"c000003e","syscall":"59","success":"yes","items":"2","comm":"iptables","key":"rule_exec","ARCH":"x86_64","SYSCALL":"execve"},` +
@@ -53,7 +55,7 @@ func TestBuildEvent(t *testing.T) {
 		result := string(
 			appendObject(
 				nil,
-				buildEvent([]*record{first, second}, false, &stats{}),
+				buildEvent([]*record{first, second}, 0, false, &stats{}),
 			),
 		)
 		assert.Equal(
@@ -78,7 +80,7 @@ func TestBuildEvent(t *testing.T) {
 		result := string(
 			appendObject(
 				nil,
-				buildEvent([]*record{first, second}, false, counters),
+				buildEvent([]*record{first, second}, 0, false, counters),
 			),
 		)
 		assert.Equal(
@@ -103,7 +105,7 @@ func TestBuildEvent(t *testing.T) {
 		require.NoError(t, err, "must parse record")
 
 		result := string(
-			appendObject(nil, buildEvent([]*record{item}, false, &stats{})),
+			appendObject(nil, buildEvent([]*record{item}, 0, false, &stats{})),
 		)
 		assert.Equal(
 			t,
@@ -120,7 +122,7 @@ func TestBuildEvent(t *testing.T) {
 		require.NoError(t, err, "must parse record")
 
 		result := string(
-			appendObject(nil, buildEvent([]*record{item}, true, &stats{})),
+			appendObject(nil, buildEvent([]*record{item}, 0, true, &stats{})),
 		)
 		assert.Equal(
 			t,
@@ -271,14 +273,25 @@ func TestGrouper(t *testing.T) {
 	})
 
 	t.Run("forced flush at the byte cap", func(t *testing.T) {
+		var items []*record
+		for _, line := range []string{
+			`type=BPF msg=audit(1.0:1): prog-id=1`,
+			`type=BPF msg=audit(1.0:1): prog-id=2`,
+			`type=BPF msg=audit(1.0:2): prog-id=3`,
+		} {
+			item, err := parseRecord(line)
+			require.NoError(t, err, "must parse record")
+			items = append(items, item)
+		}
+
 		var written []*object
 		counters := &stats{}
-		// Each of these lines is 36 bytes, so only two fit.
+		// Only two of the records fit.
 		group := newGrouper(
 			2*time.Second,
 			5000,
 			10000,
-			72,
+			items[0].memory()+items[1].memory(),
 			func(event *object) error {
 				written = append(written, event)
 				return nil
@@ -287,13 +300,7 @@ func TestGrouper(t *testing.T) {
 		)
 		now := time.Unix(100, 0)
 
-		for i, line := range []string{
-			`type=BPF msg=audit(1.0:1): prog-id=1`,
-			`type=BPF msg=audit(1.0:1): prog-id=2`,
-			`type=BPF msg=audit(1.0:2): prog-id=3`,
-		} {
-			item, err := parseRecord(line)
-			require.NoError(t, err, "must parse record")
+		for i, item := range items {
 			assert.NoError(
 				t,
 				group.add(item, filePosition{}, uint64(i), now),
@@ -315,22 +322,37 @@ func TestGrouper(t *testing.T) {
 			counters.forcedFlushes,
 			"should count the forced flush",
 		)
-		assert.EqualValues(
+		assert.Equal(
 			t,
-			36,
+			items[2].memory(),
 			group.pendingBytes,
 			"should only hold the last record",
 		)
 	})
 
-	t.Run("one event over the byte cap", func(t *testing.T) {
+	t.Run("records count their parsed fields", func(t *testing.T) {
+		// One character arguments are a few bytes of line each but a whole
+		// parsed field in memory.
+		var args strings.Builder
+		for i := range 100 {
+			fmt.Fprintf(&args, ` a%d="x"`, i)
+		}
+
+		var items []*record
+		for _, id := range []string{"1.0:1", "1.0:2"} {
+			item, err := parseRecord(`type=EXECVE msg=audit(` + id + `): argc=100` + args.String())
+			require.NoError(t, err, "must parse record")
+			items = append(items, item)
+		}
+
 		var written []*object
 		counters := &stats{}
+		// Both lines fit three times over, their fields don't.
 		group := newGrouper(
 			2*time.Second,
 			5000,
 			10000,
-			72,
+			3*(len(items[0].line)+len(items[1].line)),
 			func(event *object) error {
 				written = append(written, event)
 				return nil
@@ -339,13 +361,100 @@ func TestGrouper(t *testing.T) {
 		)
 		now := time.Unix(100, 0)
 
-		for i, line := range []string{
+		for i, item := range items {
+			assert.NoError(
+				t,
+				group.add(item, filePosition{}, uint64(i), now),
+				"should add record",
+			)
+		}
+
+		require.Len(t, written, 1, "should force out the first event")
+		id, _ := written[0].get("id")
+		assert.Equal(t, "1.0:1", id, "should force out the oldest event")
+		assert.EqualValues(t, 1, counters.forcedFlushes, "should count the forced flush")
+	})
+
+	t.Run("exec with more arguments than an event shows", func(t *testing.T) {
+		var written []*object
+		group := newGrouper(
+			2*time.Second,
+			5000,
+			10000,
+			16*1024*1024,
+			func(event *object) error {
+				written = append(written, event)
+				return nil
+			},
+			&stats{},
+		)
+		now := time.Unix(100, 0)
+
+		syscall, err := parseRecord(`type=SYSCALL msg=audit(1.0:1): syscall=59`)
+		require.NoError(t, err, "must parse record")
+		require.NoError(t, group.add(syscall, filePosition{}, 0, now), "must add record")
+
+		// The kernel splits the arguments over records of about 7500 bytes.
+		var args strings.Builder
+		for i := range 1000 {
+			fmt.Fprintf(&args, ` a%d="x"`, i)
+		}
+
+		// A fixed count, so a much larger maxExecveSize fails this test instead
+		// of making it hold millions of records.
+		count := 40
+		require.Greater(t, count*args.Len(), maxExecveSize, "must send more EXECVE than an event keeps")
+		for i := range count {
+			item, err := parseRecord(`type=EXECVE msg=audit(1.0:1): argc=1000000` + args.String())
+			require.NoError(t, err, "must parse record")
+			require.NoError(t, group.add(item, filePosition{}, uint64(i+1), now), "must add record")
+		}
+
+		event := group.pending["1.0:1"]
+		require.NotNil(t, event, "must still hold the event")
+		assert.Less(
+			t,
+			event.execveSize,
+			maxExecveSize+args.Len()+64,
+			"should stop keeping EXECVE records past maxExecveSize",
+		)
+
+		require.NoError(t, group.flushAll(), "must flush")
+		require.Len(t, written, 1, "should write one event")
+		records, _ := written[0].get("records")
+		assert.Equal(t, count+1, records, "should still count every record")
+		truncated, _ := written[0].get("truncated")
+		assert.Equal(t, true, truncated, "should say the event was cut")
+	})
+
+	t.Run("one event over the byte cap", func(t *testing.T) {
+		var items []*record
+		for _, line := range []string{
 			`type=BPF msg=audit(1.0:1): prog-id=1`,
 			`type=BPF msg=audit(1.0:1): prog-id=2`,
 			`type=BPF msg=audit(1.0:1): prog-id=3`,
 		} {
 			item, err := parseRecord(line)
 			require.NoError(t, err, "must parse record")
+			items = append(items, item)
+		}
+
+		var written []*object
+		counters := &stats{}
+		group := newGrouper(
+			2*time.Second,
+			5000,
+			10000,
+			items[0].memory()+items[1].memory(),
+			func(event *object) error {
+				written = append(written, event)
+				return nil
+			},
+			counters,
+		)
+		now := time.Unix(100, 0)
+
+		for i, item := range items {
 			assert.NoError(
 				t,
 				group.add(item, filePosition{}, uint64(i), now),

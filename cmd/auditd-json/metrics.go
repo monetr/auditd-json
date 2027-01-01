@@ -99,7 +99,7 @@ var exported = []metric{
 	),
 	gauge(
 		"auditd_json_inflight_bytes",
-		"Bytes of audit log lines held by the events in flight.",
+		"About how much memory the events in flight use.",
 		func(s *snapshot) float64 { return float64(s.inflightBytes) },
 	),
 	gauge(

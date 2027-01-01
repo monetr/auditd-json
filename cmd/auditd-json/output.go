@@ -244,6 +244,41 @@ func journalOutput(file *os.File, stats *stats) *output {
 	}
 }
 
+// reduceEvent keeps what is needed to find an event that is too large to write,
+// its top level fields, and drops the records. The top level only ever has the
+// fields buildEvent and errorEvent set, and with each string cut short the
+// result stays far under maxJournalEventSize even if every byte has to be
+// escaped as \u00XX.
+func reduceEvent(event *object) *object {
+	result := &object{}
+	for _, item := range event.members {
+		switch value := item.value.(type) {
+		case string:
+			limit := 256
+			switch item.key {
+			case "error":
+				limit = 1024
+			case "raw":
+				limit = 2048
+			}
+
+			value, _ = capString(value, limit)
+			result.set(item.key, value)
+		case bool, int:
+			if item.key != "truncated" {
+				result.set(item.key, value)
+			}
+		}
+	}
+
+	result.set("truncated", true)
+	if !result.has("error") {
+		result.set("error", "event is too large, records were dropped")
+	}
+
+	return result
+}
+
 func (o *output) open() error {
 	file, err := os.OpenFile(o.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
@@ -270,21 +305,7 @@ func (o *output) open() error {
 func (o *output) write(event *object) error {
 	o.buffer = appendObject(o.buffer[:0], event)
 	if len(o.buffer) > o.maxEventSize {
-		// Keep the top level fields so the event can still be found, but drop the
-		// records themselves.
-		reduced := &object{}
-		for _, item := range event.members {
-			switch item.value.(type) {
-			case string, bool, int:
-				if item.key != "truncated" {
-					reduced.set(item.key, item.value)
-				}
-			}
-		}
-
-		reduced.set("truncated", true)
-		reduced.set("error", "event is too large, records were dropped")
-		o.buffer = appendObject(o.buffer[:0], reduced)
+		o.buffer = appendObject(o.buffer[:0], reduceEvent(event))
 		o.stats.truncatedEvents++
 	}
 

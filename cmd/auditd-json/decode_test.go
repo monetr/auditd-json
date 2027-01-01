@@ -116,6 +116,21 @@ func TestRecordObject(t *testing.T) {
 		)
 	})
 
+	t.Run("proctitle with an empty first argument", func(t *testing.T) {
+		item, err := parseRecord(
+			`type=PROCTITLE msg=audit(1.2:3): proctitle=00726D002D7266002F`,
+		)
+		require.NoError(t, err, "must parse record")
+		truncated := false
+		result := string(appendObject(nil, recordObject(item, &truncated)))
+		assert.Equal(
+			t,
+			`{"argv":["","rm","-rf","/"],"cmdline":"'' rm -rf /"}`,
+			result,
+			"should keep the empty argv[0] so the command line isn't misleading",
+		)
+	})
+
 	t.Run("quoted proctitle", func(t *testing.T) {
 		item, err := parseRecord(
 			`type=PROCTITLE msg=audit(1.2:3): proctitle="/usr/sbin/cron"`,

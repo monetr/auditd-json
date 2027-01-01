@@ -316,7 +316,7 @@ func FuzzParseRecord(f *testing.F) {
 
 		result := appendObject(
 			nil,
-			buildEvent([]*record{item}, false, &stats{}),
+			buildEvent([]*record{item}, 0, false, &stats{}),
 		)
 		// json.Valid does not check the strings are valid UTF-8.
 		if !json.Valid(result) || !utf8.Valid(result) {
@@ -334,6 +334,6 @@ func BenchmarkParseRecord(bench *testing.B) {
 			bench.Fatal(err)
 		}
 
-		appendObject(nil, buildEvent([]*record{item}, false, &stats{}))
+		appendObject(nil, buildEvent([]*record{item}, 0, false, &stats{}))
 	}
 }

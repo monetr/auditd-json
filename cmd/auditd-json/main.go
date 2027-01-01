@@ -84,7 +84,7 @@ func main() {
 		&arguments.maxInflightBytes,
 		"max-inflight-bytes",
 		16*1024*1024,
-		"Most bytes of audit log lines to hold at once, the oldest events are written when there are more",
+		"About how much memory the events in flight may use, the oldest events are written when they use more",
 	)
 	flag.Int64Var(
 		&arguments.maxOutputSize,

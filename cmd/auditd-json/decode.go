@@ -203,7 +203,14 @@ func proctitleObject(item *record, truncated *bool) *object {
 			continue
 		}
 
-		value, wasHex := decodeValue(raw)
+		// Not decodeValue, it drops a leading 00 which here is an empty argv[0].
+		value, wasHex := raw.value, false
+		if !raw.quoted && isHex(raw.value) {
+			if decoded, err := hex.DecodeString(raw.value); err == nil {
+				value, wasHex = string(decoded), true
+			}
+		}
+
 		var argv []string
 		if wasHex {
 			argv = strings.Split(strings.TrimSuffix(value, "\x00"), "\x00")

@@ -36,7 +36,8 @@ One event per line, pretty printed here:
   (`argv_hex` for `EXECVE`).
 - `late: true` is a record that showed up after its event was already written, `truncated: true` means a value was cut
   to fit under Loki's line size limit, `argv_incomplete: true` means `EXECVE` didn't have every argument `argc` said it
-  would.
+  would. An exec with more arguments than an event can show keeps only the first `EXECVE` records (128 KiB of them),
+  the rest still count in `records` and the event gets `truncated: true` and `argv_incomplete: true`.
 - A line that can't be parsed is never dropped, it is written as `{"error": "...", "raw": "..."}`.
 
 auditd doesn't write `EOE` records to the log file, so an event is written once it hasn't gotten a record for
@@ -86,7 +87,7 @@ there are no metrics. To try it locally, `systemd-socket-activate -l 127.0.0.1:9
 | `auditd_json_input_truncations_total` | Times the audit log was truncated |
 | `auditd_json_position_lost_total` | Times the saved position couldn't be found, should stay 0 |
 | `auditd_json_inflight_events` | Events still waiting for more records |
-| `auditd_json_inflight_bytes` | Bytes of audit log lines held by those events |
+| `auditd_json_inflight_bytes` | About how much memory those events use, capped by `--max-inflight-bytes` (16 MiB) |
 | `auditd_json_lag_bytes` | How much of the current audit log file hasn't been read yet |
 
 The Go runtime and process metrics are there too.

@@ -148,6 +148,48 @@ func TestOutput(t *testing.T) {
 		)
 	})
 
+	t.Run("line that fails to parse and is too large", func(t *testing.T) {
+		// NUL bytes are escaped as \u0000, six bytes each, and an unclean
+		// shutdown can leave runs of them in audit.log. Inside the header they
+		// also end up in the error.
+		line := "type=SYSCALL msg=audit(" + strings.Repeat("\x00", 50000) + "): syscall=59"
+		_, parseErr := parseRecord(line)
+		require.Error(t, parseErr, "must fail to parse")
+		event := errorEvent(line, parseErr)
+
+		for _, item := range []struct {
+			name  string
+			limit int
+			open  func(t *testing.T, path string, counters *stats) *output
+		}{
+			{"file", maxEventSize, func(t *testing.T, path string, counters *stats) *output {
+				out, err := openOutput(path, 64*1024*1024, counters)
+				require.NoError(t, err, "must open output")
+				return out
+			}},
+			{"journal", maxJournalEventSize, func(t *testing.T, path string, counters *stats) *output {
+				file, err := os.Create(path)
+				require.NoError(t, err, "must create stand in for stdout")
+				t.Cleanup(func() { file.Close() })
+				return journalOutput(file, counters)
+			}},
+		} {
+			t.Run(item.name, func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "events.json")
+				out := item.open(t, path, &stats{})
+				require.NoError(t, out.write(event), "must write event")
+				require.NoError(t, out.close(), "must close output")
+
+				result, err := os.ReadFile(path)
+				require.NoError(t, err, "must read output")
+				written := strings.TrimSuffix(string(result), "\n")
+				assert.LessOrEqual(t, len(written), item.limit, "should fit under the size cap")
+				assert.True(t, json.Valid([]byte(written)), "should be valid json")
+				assert.Equal(t, 1, strings.Count(written, `"error":`), "should have one error")
+			})
+		}
+	})
+
 	t.Run("journal", func(t *testing.T) {
 		file, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
 		require.NoError(t, err, "must create stand in for stdout")

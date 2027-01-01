@@ -3,6 +3,7 @@ package main
 import (
 	"strconv"
 	"strings"
+	"unsafe"
 
 	"github.com/pkg/errors"
 )
@@ -32,6 +33,26 @@ type record struct {
 	// of the raw fields with uppercase keys.
 	enriched []field
 	line     string
+}
+
+var (
+	recordSize = int(unsafe.Sizeof(record{}))
+	fieldSize  = int(unsafe.Sizeof(field{}))
+)
+
+// memory is about what holding this record costs: the line, which the parsed
+// values point into, plus a field for every key=value. A record of one
+// character arguments is mostly fields, so the line alone undercounts it
+// several times over.
+func (r *record) memory() int {
+	size := recordSize + len(r.line) + fieldSize*(cap(r.fields)+cap(r.enriched))
+	for _, fields := range [][]field{r.fields, r.enriched} {
+		for _, item := range fields {
+			size += fieldSize * cap(item.nested)
+		}
+	}
+
+	return size
 }
 
 // parseRecord will parse a single line from audit.log. The line looks like
@@ -116,10 +137,13 @@ func parseRecord(line string) (*record, error) {
 			)
 		}
 
-		result.id = stamp
+		// Copied so the Ids kept for spotting late records don't each hold on
+		// to their whole line.
+		id := strings.Clone(stamp)
+		result.id = id
 		result.seconds = seconds
 		result.millis = millis
-		result.serial = stamp[colon+1:]
+		result.serial = id[colon+1:]
 	}
 
 	raw, enriched, hasEnriched := strings.Cut(rest, "\x1d")

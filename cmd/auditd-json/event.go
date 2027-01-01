@@ -12,10 +12,11 @@ var arrayTypes = map[string]bool{
 
 // buildEvent turns every record of one event into a single JSON object. The top
 // level holds what queries filter on and then each record type gets its own
-// object keyed by its type.
-func buildEvent(records []*record, late bool, stats *stats) *object {
+// object keyed by its type. dropped is how many EXECVE records were only
+// counted, see maxExecveSize.
+func buildEvent(records []*record, dropped int, late bool, stats *stats) *object {
 	first := records[0]
-	truncated := false
+	truncated := dropped > 0
 	kind := first.kind
 	var key string
 	body := &object{}
@@ -108,7 +109,7 @@ func buildEvent(records []*record, late bool, stats *stats) *object {
 		result.set("key", key)
 	}
 
-	result.set("records", len(records))
+	result.set("records", len(records)+dropped)
 	if late {
 		result.set("late", true)
 	}
@@ -129,8 +130,10 @@ func buildEvent(records []*record, late bool, stats *stats) *object {
 // dropped.
 func errorEvent(line string, err error) *object {
 	raw, _ := capString(line, maxStringSize)
+	// The error can quote part of the line, like a broken audit Id.
+	message, _ := capString(err.Error(), 1024)
 	result := &object{}
-	result.set("error", err.Error())
+	result.set("error", message)
 	result.set("raw", raw)
 	return result
 }
@@ -147,10 +150,21 @@ type pendingEvent struct {
 	start    filePosition
 	lastSeen time.Time
 	lastLine uint64
-	// size is the length of every line in records added up.
-	size    int
-	flushed bool
+	// size is the memory of every record in records added up.
+	size int
+	// execveSize is the length of the EXECVE lines in records, dropped is how
+	// many more EXECVE records there were past maxExecveSize.
+	execveSize int
+	dropped    int
+	flushed    bool
 }
+
+// maxExecveSize is how many bytes of EXECVE lines an event keeps. The kernel
+// logs every argument of a command line, which can be megabytes from one exec,
+// while the event shows at most maxArgvSize of them. Past this the records are
+// only counted, otherwise one exec could use more memory than the service is
+// allowed.
+const maxExecveSize = 4 * maxArgvSize
 
 // grouper collects records into events by their audit Id. auditd does not write
 // EOE records to the log file so an event is written once it has been quiet for
@@ -199,11 +213,20 @@ func (g *grouper) add(
 	line uint64,
 	now time.Time,
 ) error {
+	if event, ok := g.pending[item.id]; ok &&
+		item.kind == "EXECVE" &&
+		event.execveSize >= maxExecveSize {
+		event.dropped++
+		event.lastSeen = now
+		event.lastLine = line
+		return nil
+	}
+
 	// Anyone who can exec can make huge EXECVE records, so the oldest events get
 	// written early to keep what we hold under maxInflightBytes. The event this
-	// record belongs to is kept whole, the kernel caps how big one command line
-	// can get.
-	for g.pendingBytes+len(item.line) > g.maxInflightBytes {
+	// record belongs to is kept whole, maxExecveSize caps how big one gets.
+	size := item.memory()
+	for g.pendingBytes+size > g.maxInflightBytes {
 		oldest := g.oldest(item.id)
 		if oldest == nil {
 			break
@@ -222,7 +245,7 @@ func (g *grouper) add(
 		// --idle-flush is too short.
 		if g.written.has(item.id) {
 			g.stats.lateRecords++
-			return g.emit(buildEvent([]*record{item}, true, g.stats))
+			return g.emit(buildEvent([]*record{item}, 0, true, g.stats))
 		}
 
 		if len(g.pending) > 0 && len(g.pending) >= g.maxInflight {
@@ -241,8 +264,12 @@ func (g *grouper) add(
 	}
 
 	event.records = append(event.records, item)
-	event.size += len(item.line)
-	g.pendingBytes += len(item.line)
+	event.size += size
+	g.pendingBytes += size
+	if item.kind == "EXECVE" {
+		event.execveSize += len(item.line)
+	}
+
 	event.lastSeen = now
 	event.lastLine = line
 
@@ -316,7 +343,7 @@ func (g *grouper) flush(event *pendingEvent) error {
 	delete(g.pending, event.id)
 	g.pendingBytes -= event.size
 	g.written.add(event.id)
-	return g.emit(buildEvent(event.records, false, g.stats))
+	return g.emit(buildEvent(event.records, event.dropped, false, g.stats))
 }
 
 // oldestStart is where reading has to start again after a restart so no
