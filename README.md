@@ -51,7 +51,9 @@ again, even if auditd rotated it to `audit.log.N` in the meantime, and works for
 some events can be written twice, but none are skipped as long as auditd still has the file. Use `count by (id)` when
 exact counts matter.
 
-The output rotates itself to `events.json.1` at `--max-output-size` (64 MiB).
+The output rotates itself to `events.json.1` at `--max-output-size` (64 MiB). See
+[Shipping to Loki with Alloy](#shipping-to-loki-with-alloy) for how the duplicates and the catch-up after a restart
+show up in Loki.
 
 ## Journal output
 
@@ -88,6 +90,125 @@ there are no metrics. To try it locally, `systemd-socket-activate -l 127.0.0.1:9
 | `auditd_json_lag_bytes` | How much of the current audit log file hasn't been read yet |
 
 The Go runtime and process metrics are there too.
+
+## Shipping to Loki with Alloy
+
+Give every event its own `time` as the Loki timestamp, not the time Alloy read it. Events are written a little after
+they happen (`--idle-flush`), and after a restart auditd-json catches up on everything auditd wrote while it was down,
+so read time can be seconds to hours off. Events also aren't written in exact time order, one that is still waiting on
+records is written after a later one that was already complete.
+
+Using `time` also takes care of the duplicates from a restart. Loki treats entries in a stream with the same timestamp
+and the same line as one entry, and a re-written event has both. That only holds if Alloy keeps the timestamp exactly as
+parsed, so set `action_on_duplicate_timestamp = "keep"`. The default `fudge` adds a nanosecond to every event after the
+first one in the same millisecond, and a re-written copy can end up with a different one.
+
+```hcl
+loki.process "auditd_json" {
+  forward_to = [loki.write.default.receiver]
+
+  stage.json {
+    expressions = {
+      time = "",
+      msg  = "",
+    }
+  }
+
+  // Events go in one stream and auditd-json's own log lines (only there with
+  // --journal, they're the ones with a msg) in another, see below.
+  stage.template {
+    source   = "kind"
+    template = "{{ if .msg }}log{{ else }}event{{ end }}"
+  }
+
+  stage.labels {
+    values = {
+      kind = "",
+    }
+  }
+
+  stage.static_labels {
+    values = {
+      job = "auditd-json",
+    }
+  }
+
+  // An {"error": ...} line for something that couldn't be parsed has no time,
+  // the default action_on_failure gives it the time of the event before it.
+  stage.timestamp {
+    source                        = "time"
+    format                        = "RFC3339Nano"
+    action_on_duplicate_timestamp = "keep"
+  }
+}
+```
+
+Keep `id`, `type`, `key` and the rest out of the labels, every value is a new stream. Filter on them with `| json` in
+the query.
+
+With the default `--output`, tail the file. `events.json.1` doesn't need to be in the path, the file source follows the
+rotation. Alloy needs read access to `/var/log/auditd-json`, which is `0700` for the service's user, so in Kubernetes
+that means a read-only `hostPath` mount and Alloy running as root. It's safe to let Alloy read the file from the start
+the first time, everything it sends again collapses in Loki.
+
+```hcl
+local.file_match "auditd_json" {
+  path_targets = [{
+    __path__ = "/var/log/auditd-json/events.json",
+    // spec.nodeName, passed in through the downward API.
+    hostname = sys.env("NODE_NAME"),
+  }]
+}
+
+loki.source.file "auditd_json" {
+  targets    = local.file_match.auditd_json.targets
+  forward_to = [loki.process.auditd_json.receiver]
+}
+```
+
+With `--journal`, read the unit from the journal. If another journal source already ships every unit, drop
+`auditd-json.service` there, or every event goes to Loki a second time stamped with the journal's time.
+
+```hcl
+loki.relabel "auditd_json_journal" {
+  forward_to = []
+
+  rule {
+    source_labels = ["__journal__hostname"]
+    target_label  = "hostname"
+  }
+}
+
+loki.source.journal "auditd_json" {
+  matches       = "_SYSTEMD_UNIT=auditd-json.service"
+  max_age       = "12h"
+  relabel_rules = loki.relabel.auditd_json_journal.rules
+  forward_to    = [loki.process.auditd_json.receiver]
+}
+
+// In the other journal source's relabel rules:
+rule {
+  source_labels = ["__journal__systemd_unit"]
+  regex         = "auditd-json\\.service"
+  action        = "drop"
+}
+```
+
+### Out of order and late events in Loki
+
+Loki takes entries out of order within a stream, but only back to about an hour before the newest entry it has for that
+stream (half the ingester's `max_chunk_age`). Older ones are rejected as too far behind. That's why the service's own
+log lines get their own `kind="log"` stream with `--journal`: they're stamped with the current time, and in the same
+stream as the events one of them would push the stream ahead of an hours long catch-up and get all of it rejected. In
+the event stream the timestamps only go backwards by seconds, the way they're written.
+
+Alert rules see an event only if it's in Loki before the rule's range moves past its `time`. A rule over `[5m]` that
+runs every minute has minutes of slack for the normal delay of a few seconds, but it never fires for events that come in
+during a catch-up after the service was down. They are still in Loki to look at. Alert on the service being down or
+behind instead, `auditd_json_lag_bytes` and `up` from the metrics above.
+
+`truncated: true` events are cut down to stay under Loki's default `max_line_size` of 256 KiB, a longer line is
+rejected.
 
 ## Install
 
