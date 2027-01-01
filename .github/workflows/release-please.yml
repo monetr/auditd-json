@@ -28,7 +28,7 @@ jobs:
       # as a draft so the job below can attach the binary, publish-release then
       # flips it live. GitHub freezes a release and its assets together at
       # publish, so assets can't be added to an already published release.
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: release
         with:
           config-file: .github/release-please-config.json

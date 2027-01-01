@@ -1,0 +1,21 @@
+# Keep auditd-json's own access to the audit log out of the audit log.
+#
+# A watch like `-w /var/log/audit/ -p wra -k auditlog` records every time
+# auditd-json opens audit.log or lists /var/log/audit to follow a rotation, and
+# auditd-json then reads those records back and ships them. Audit rules are
+# first match wins, so this has to be loaded before that watch, either above it
+# in the same file or in an earlier file in /etc/audit/rules.d. Mind that
+# augenrules loads rules.d in sorted order and a file that runs -D deletes
+# every rule loaded before it.
+#
+# It only matches the service itself:
+# - exe is the binary at its install path. It has to be a real file, exe= is
+#   the resolved path.
+# - uid is the service's user, which the audit log has to be readable by, so
+#   someone else running the same binary is still recorded.
+# - auid=-1 means no login session. Anything started by a logged in user,
+#   including through sudo, is still recorded.
+#
+# The auditd-json user has to exist when the rules are loaded, auditctl turns
+# the name into a uid then.
+-a never,exit -F dir=/var/log/audit/ -F exe=/usr/local/bin/auditd-json -F uid=auditd-json -F auid=-1

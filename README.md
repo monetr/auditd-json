@@ -216,6 +216,11 @@ See [`deploy/systemd/auditd-json.service`](deploy/systemd/auditd-json.service) a
 [`auditd-json.socket`](deploy/systemd/auditd-json.socket). auditd's `log_group` has to be set to the `auditd-json`
 group so the service can read the audit log without any capabilities.
 
+If your audit rules watch `/var/log/audit` (`-w /var/log/audit/ -p wra`, as the common rule sets do), add
+[`deploy/audit/auditd-json.rules`](deploy/audit/auditd-json.rules) ahead of that watch. Without it every time
+auditd-json opens the audit log is recorded in the audit log, which it then reads and ships. The rule only skips the
+service itself, the binary at `/usr/local/bin/auditd-json` running as `auditd-json` with no login session.
+
 Release binaries are on the [releases page](https://github.com/monetr/auditd-json/releases) with a `.sha256` next to
 each one and a build provenance attestation:
 

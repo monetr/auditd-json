@@ -7,6 +7,8 @@
 #   # audit.log has to end up 0640 root:auditd-json.
 #   install -m 0755 auditd-json /usr/local/bin/auditd-json
 #   install -m 0644 deploy/systemd/auditd-json.service deploy/systemd/auditd-json.socket /etc/systemd/system/
+#   # If the audit rules watch /var/log/audit, add deploy/audit/auditd-json.rules
+#   # ahead of that watch and reload them with augenrules --load.
 #   # Put the node IP and the scraper's CIDRs in auditd-json.socket first.
 #   systemctl daemon-reload && systemctl enable --now auditd-json.socket auditd-json
 #
