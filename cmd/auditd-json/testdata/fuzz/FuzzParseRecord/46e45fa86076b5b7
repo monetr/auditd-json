@@ -1,0 +1,2 @@
+go test fuzz v1
+string("type=EXECVE msg=audit(0.0:0)a4444444444444=")

@@ -1,0 +1,115 @@
+name: Release
+on:
+  push:
+    branches: [main]
+
+# Least-privilege default for the workflow, each job opts into exactly the
+# write scopes it needs and nothing more.
+permissions:
+  contents: read
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      # Full tag, like v0.5.3 or v0.5.3-rc.1. Reconstructing it from
+      # major.minor.patch drops any prerelease suffix.
+      tag_name: ${{ steps.release.outputs.tag_name }}
+      # Released commit. The git tag does not exist until the draft release is
+      # published, so the build job checks out this SHA instead of the tag.
+      sha: ${{ steps.release.outputs.sha }}
+    steps:
+      # release-please keeps a release PR with an updated CHANGELOG.md from
+      # Conventional Commits. draft:true in the config means the release opens
+      # as a draft so the job below can attach the binary, publish-release then
+      # flips it live. GitHub freezes a release and its assets together at
+      # publish, so assets can't be added to an already published release.
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
+        id: release
+        with:
+          config-file: .github/release-please-config.json
+          manifest-file: .github/.release-please-manifest.json
+
+  release-binaries:
+    name: Binary (linux/amd64)
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Attach assets to the GitHub Release release-please created.
+      contents: write
+      # Keyless Sigstore signing of the provenance, via the run's OIDC identity.
+      id-token: write
+      # Record the build-provenance attestation for the binary.
+      attestations: write
+    env:
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+    steps:
+      - name: Check out the released commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.sha }}
+          persist-credentials: false
+
+      - name: Setup toolchain
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.12.12
+
+      # The nodes are all amd64. The binary is raw (no tarball) with a .sha256
+      # next to it, so it can be downloaded straight to /usr/local/bin and
+      # checked with sha256sum -c.
+      - name: Build and checksum
+        env:
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          set -euo pipefail
+          name="auditd-json-${TAG}-${GOOS}-${GOARCH}"
+          mkdir -p dist
+          mise run build --output "dist/$name"
+          (cd dist && sha256sum "$name" > "${name}.sha256")
+          ls -l dist
+
+      # Binds the binary's digest to this repo, commit and workflow run so it
+      # can be checked with `gh attestation verify <binary> --repo monetr/auditd-json`.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*-linux-amd64
+
+      - name: Attach to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # --clobber so re-running the job replaces assets instead of failing.
+        run: gh release upload "$TAG" dist/* --clobber
+
+  publish-release:
+    name: Publish release
+    needs: [release-please, release-binaries]
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+      # gh needs a repo context, this job has no checkout to infer one from.
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # Only runs after the binary job succeeded, so an incomplete release is
+      # never published. It stays a draft to look into. A prerelease tag (like
+      # v0.5.3-rc.1) is published as a prerelease and never marked Latest.
+      - name: Publish the GitHub Release
+        run: |
+          set -euo pipefail
+          case "$TAG" in
+            *-*) gh release edit "$TAG" --draft=false --prerelease --latest=false ;;
+            *)   gh release edit "$TAG" --draft=false --prerelease=false --latest ;;
+          esac

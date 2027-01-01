@@ -1,0 +1,40 @@
+min_version = "2026.12.8"
+
+[settings]
+lockfile = true
+# go comes from go.mod. Renovate bumps it there, so it stays out of mise.lock
+# or every bump would leave the lockfile stale.
+idiomatic_version_file_enable_tools = ["go"]
+lockfile_idiomatic_version_files = false
+
+[env]
+# Fail when the Go on PATH doesn't match go.mod instead of quietly downloading
+# a different toolchain.
+GOTOOLCHAIN = "local"
+
+[tools]
+golangci-lint = "2.16.0"
+
+[tasks.build]
+description = "Build the auditd-json binary into build/auditd-json"
+usage = 'flag "--output <path>" default="build/auditd-json" help="Where to write the binary"'
+env = { CGO_ENABLED = "0" }
+run = 'go build -trimpath -ldflags="-s -w" -o "${usage_output}" ./cmd/auditd-json'
+
+[tasks.test]
+description = "Run the Go tests"
+usage = 'flag "--race" help="Run with the race detector"'
+run = 'go test ${usage_race:+-race} ./...'
+
+[tasks.lint]
+description = "Check gofmt, go vet, golangci-lint and that go.mod is tidy"
+run = [
+  'test -z "$(gofmt -l .)" || { echo "These files need gofmt:"; gofmt -l .; exit 1; }',
+  "go vet ./...",
+  "golangci-lint run ./...",
+  "go mod tidy -diff",
+]
+
+[tasks.clean]
+description = "Delete build/"
+run = "git clean -f -d -X -- build"

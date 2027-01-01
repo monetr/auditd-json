@@ -1,0 +1,86 @@
+# auditd-json, groups auditd's records into one JSON event per line.
+#
+# Install:
+#   groupadd --system auditd-json
+#   useradd --system --gid auditd-json --no-create-home --shell /usr/sbin/nologin auditd-json
+#   # Set log_group = auditd-json in /etc/audit/auditd.conf and restart auditd,
+#   # audit.log has to end up 0640 root:auditd-json.
+#   install -m 0755 auditd-json /usr/local/bin/auditd-json
+#   install -m 0644 deploy/systemd/auditd-json.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now auditd-json
+#
+# Keep the binary a real file at /usr/local/bin/auditd-json and not a symlink,
+# audit rules and alerts see the resolved path in exe=.
+
+[Unit]
+Description=Group auditd records into JSON events
+Documentation=https://github.com/monetr/auditd-json
+After=auditd.service
+
+[Service]
+# Ready once the audit log and output are open, then the main loop pings the
+# watchdog. A wedged read gets killed with SIGABRT and restarted.
+Type=notify
+WatchdogSec=30s
+ExecStart=/usr/local/bin/auditd-json \
+    --input=/var/log/audit/audit.log \
+    --output=/var/log/auditd-json/events.json \
+    --position=/var/lib/auditd-json/position.json
+Restart=always
+RestartSec=5s
+
+# The only thing this user can read is the audit log, through auditd's
+# log_group. Don't use adm for this, that would also open up the journal and
+# everything else under /var/log.
+User=auditd-json
+Group=auditd-json
+StateDirectory=auditd-json
+StateDirectoryMode=0700
+LogsDirectory=auditd-json
+LogsDirectoryMode=0700
+
+# Nothing under /var/log but the audit log and our own output.
+TemporaryFileSystem=/var/log:ro
+BindReadOnlyPaths=/var/log/audit
+
+# No capabilities and no network. AF_UNIX stays for sd_notify, NOTIFY_SOCKET is
+# a path socket so it still works inside the private network namespace.
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+
+NoNewPrivileges=yes
+PrivateUsers=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+# Don't deny @resources, the Go runtime calls setrlimit at startup.
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+MemoryMax=128M
+CPUWeight=20
+IOWeight=20
+
+[Install]
+WantedBy=multi-user.target

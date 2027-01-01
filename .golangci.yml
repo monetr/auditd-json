@@ -1,0 +1,18 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - wsl_v5
+  settings:
+    wsl_v5:
+      # Only the one rule: a block's closing } has to be followed by a blank
+      # line before the next statement.
+      default: none
+      enable:
+        - after-block
+
+issues:
+  # Show every issue instead of the first few per linter.
+  max-issues-per-linter: 0
+  max-same-issues: 0
