@@ -30,6 +30,7 @@ func main() {
 	var arguments struct {
 		input            string
 		output           string
+		journal          bool
 		position         string
 		idleFlush        time.Duration
 		flushDistance    uint64
@@ -48,6 +49,12 @@ func main() {
 		"output",
 		"/var/log/auditd-json/events.json",
 		"Where to write one JSON event per line",
+	)
+	flag.BoolVar(
+		&arguments.journal,
+		"journal",
+		false,
+		"Write events to stdout for the journal instead of to --output",
 	)
 	flag.StringVar(
 		&arguments.position,
@@ -101,6 +108,7 @@ func main() {
 		log,
 		arguments.input,
 		arguments.output,
+		arguments.journal,
 		arguments.position,
 		arguments.idleFlush,
 		arguments.flushDistance,
@@ -116,7 +124,9 @@ func main() {
 func run(
 	ctx context.Context,
 	log *slog.Logger,
-	inputPath, outputPath, positionPath string,
+	inputPath, outputPath string,
+	journal bool,
+	positionPath string,
 	idleFlush time.Duration,
 	flushDistance uint64,
 	maxInflight, maxInflightBytes int,
@@ -144,10 +154,17 @@ func run(
 		return err
 	}
 
-	out, err := openOutput(outputPath, maxOutputSize, counters)
-	if err != nil {
-		return err
+	var out *output
+	if journal {
+		log.Info("writing events to stdout for the journal")
+		out = journalOutput(os.Stdout, counters)
+	} else {
+		out, err = openOutput(outputPath, maxOutputSize, counters)
+		if err != nil {
+			return err
+		}
 	}
+
 	defer out.close()
 
 	input, err := openTail(inputPath, saved, log, counters)
@@ -197,7 +214,7 @@ func run(
 			position = input.position()
 		}
 
-		if position == lastSaved && out.writer.Buffered() == 0 {
+		if position == lastSaved && !out.pending() {
 			return nil
 		}
 

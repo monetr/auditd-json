@@ -199,9 +199,18 @@ func appendString(buffer []byte, s string) []byte {
 // 256 KiB.
 const maxEventSize = 128 * 1024
 
+// maxJournalEventSize keeps every line a little under journald's default
+// LineMax of 48 KiB. journald splits a longer line into several entries and
+// none of them would be valid JSON.
+const maxJournalEventSize = 47 * 1024
+
 type output struct {
-	path    string
-	maxSize int64
+	path         string
+	maxSize      int64
+	maxEventSize int
+	// journal is set when events go to stdout, which systemd connects to the
+	// journal. There is no buffering, rotation or fsync then.
+	journal bool
 	file    *os.File
 	writer  *bufio.Writer
 	size    int64
@@ -211,15 +220,28 @@ type output struct {
 
 func openOutput(path string, maxSize int64, stats *stats) (*output, error) {
 	result := &output{
-		path:    path,
-		maxSize: maxSize,
-		stats:   stats,
+		path:         path,
+		maxSize:      maxSize,
+		maxEventSize: maxEventSize,
+		stats:        stats,
 	}
 	if err := result.open(); err != nil {
 		return nil, err
 	}
 
 	return result, nil
+}
+
+// journalOutput writes events to file, which is stdout outside of tests. Each
+// event is one Write call, and os.File serializes writes, so a log line from
+// another goroutine can never land in the middle of an event.
+func journalOutput(file *os.File, stats *stats) *output {
+	return &output{
+		maxEventSize: maxJournalEventSize,
+		journal:      true,
+		file:         file,
+		stats:        stats,
+	}
 }
 
 func (o *output) open() error {
@@ -247,7 +269,7 @@ func (o *output) open() error {
 
 func (o *output) write(event *object) error {
 	o.buffer = appendObject(o.buffer[:0], event)
-	if len(o.buffer) > maxEventSize {
+	if len(o.buffer) > o.maxEventSize {
 		// Keep the top level fields so the event can still be found, but drop the
 		// records themselves.
 		reduced := &object{}
@@ -267,6 +289,15 @@ func (o *output) write(event *object) error {
 	}
 
 	o.buffer = append(o.buffer, '\n')
+
+	if o.journal {
+		if _, err := o.file.Write(o.buffer); err != nil {
+			return errors.Wrap(err, "failed to write event to the journal")
+		}
+
+		o.stats.eventsWritten++
+		return nil
+	}
 
 	if o.size > 0 && o.size+int64(len(o.buffer)) > o.maxSize {
 		if err := o.rotate(); err != nil {
@@ -307,8 +338,13 @@ func (o *output) rotate() error {
 
 // sync flushes buffered events and fsyncs the file. This has to happen before
 // the position is saved, otherwise a crash could lose events that the position
-// says were already written.
+// says were already written. Events written to the journal are already handed
+// to journald, which syncs on its own schedule.
 func (o *output) sync() error {
+	if o.journal {
+		return nil
+	}
+
 	if err := o.writer.Flush(); err != nil {
 		return errors.Wrap(err, "failed to flush output")
 	}
@@ -320,7 +356,16 @@ func (o *output) sync() error {
 	return nil
 }
 
+// pending is true while events are buffered and not written out yet.
+func (o *output) pending() bool {
+	return !o.journal && o.writer.Buffered() > 0
+}
+
 func (o *output) close() error {
+	if o.journal {
+		return nil
+	}
+
 	if err := o.sync(); err != nil {
 		return err
 	}

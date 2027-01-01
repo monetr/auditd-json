@@ -96,7 +96,7 @@ func TestOutput(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "events.json")
 		require.NoError(
 			t,
-			os.WriteFile(path, []byte("{}\n"), 0600),
+			os.WriteFile(path, []byte("{}\n"), 0o600),
 			"must write existing file",
 		)
 		out, err := openOutput(path, 1024, &stats{})
@@ -146,5 +146,42 @@ func TestOutput(t *testing.T) {
 			counters.truncatedEvents,
 			"should count the truncated event",
 		)
+	})
+
+	t.Run("journal", func(t *testing.T) {
+		file, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
+		require.NoError(t, err, "must create stand in for stdout")
+		defer file.Close()
+		counters := &stats{}
+		out := journalOutput(file, counters)
+
+		small := &object{}
+		small.set("id", "1.0:1")
+		// Fits in a file but not in one journal entry.
+		syscall := &object{}
+		syscall.set("comm", strings.Repeat("a", 60*1024))
+		large := &object{}
+		large.set("id", "1.0:2")
+		large.set("SYSCALL", syscall)
+
+		assert.NoError(t, out.write(small), "should write small event")
+		assert.False(t, out.pending(), "should not buffer events")
+		assert.NoError(t, out.write(large), "should write large event")
+		assert.NoError(t, out.sync(), "should sync")
+		assert.NoError(t, out.close(), "should close output")
+
+		result, err := os.ReadFile(file.Name())
+		assert.NoError(t, err, "should read output")
+		assert.Equal(
+			t,
+			`{"id":"1.0:1"}`+"\n"+
+				`{"id":"1.0:2","truncated":true,"error":"event is too large, records were dropped"}`+"\n",
+			string(result),
+			"should cut events that are too long for one journal entry",
+		)
+		assert.EqualValues(t, 2, counters.eventsWritten, "should count both events")
+		assert.EqualValues(t, 1, counters.truncatedEvents, "should count the truncated event")
+		_, err = file.Write([]byte("x"))
+		assert.NoError(t, err, "should leave stdout open")
 	})
 }

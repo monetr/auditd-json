@@ -26,6 +26,8 @@ After=auditd-json.socket
 # watchdog. A wedged read gets killed with SIGABRT and restarted.
 Type=notify
 WatchdogSec=30s
+# To send events to the journal instead of events.json, swap --output for
+# --journal. LogsDirectory= below is unused then.
 ExecStart=/usr/local/bin/auditd-json \
     --input=/var/log/audit/audit.log \
     --output=/var/log/auditd-json/events.json \
@@ -35,6 +37,10 @@ RestartSec=5s
 # A soft limit under MemoryMax. Near it the Go GC runs more often instead of
 # letting the heap grow into the OOM killer, it never makes the process exit.
 Environment=GOMEMLIMIT=96MiB
+# journald drops a unit's lines past 10000 per 30s by default, and a busy node
+# writes more audit events than that in a burst. With --journal that would
+# silently lose events, so turn the limit off for this unit.
+LogRateLimitIntervalSec=0
 
 # The only thing this user can read is the audit log, through auditd's
 # log_group. Don't use adm for this, that would also open up the journal and

@@ -53,6 +53,19 @@ exact counts matter.
 
 The output rotates itself to `events.json.1` at `--max-output-size` (64 MiB).
 
+## Journal output
+
+With `--journal` events go to stdout for the journal instead of `--output`, one journal entry per event, and there is
+no output file to rotate or ship. The differences from the file:
+
+- Events over 47 KiB are cut down to their top level fields with `truncated: true`, instead of over 128 KiB. journald
+  splits longer lines (`LineMax`, 48K) into several entries that are no longer valid JSON.
+- An event counts as written once journald has it, and journald only syncs to disk every few minutes. A power loss can
+  drop events that the saved position already covers. They are still in the audit log.
+- The service's own log lines are in the same unit's journal, events are the lines with an `id`.
+- The unit sets `LogRateLimitIntervalSec=0`. Without it journald drops lines past 10000 per 30s, which a busy node
+  goes over during a burst.
+
 ## Metrics
 
 Prometheus metrics are served at `/metrics` on the socket systemd passes in from
