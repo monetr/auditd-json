@@ -1,0 +1,19 @@
+# Socket for auditd-json's /metrics. systemd listens here and passes the socket
+# to auditd-json.service, which has no network of its own.
+
+[Unit]
+Description=auditd-json metrics socket
+Documentation=https://github.com/monetr/auditd-json
+
+[Socket]
+# Use the node IP here so Prometheus can scrape it.
+ListenStream=127.0.0.1:9634
+# Lets the socket bind before the node IP is up.
+FreeBind=yes
+# Only the scraper may connect. The service's own IPAddressDeny= doesn't cover
+# a socket passed in, so the list has to be here. Add the scraper's CIDRs.
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=sockets.target

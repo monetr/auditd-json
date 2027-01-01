@@ -6,8 +6,9 @@
 #   # Set log_group = auditd-json in /etc/audit/auditd.conf and restart auditd,
 #   # audit.log has to end up 0640 root:auditd-json.
 #   install -m 0755 auditd-json /usr/local/bin/auditd-json
-#   install -m 0644 deploy/systemd/auditd-json.service /etc/systemd/system/
-#   systemctl daemon-reload && systemctl enable --now auditd-json
+#   install -m 0644 deploy/systemd/auditd-json.service deploy/systemd/auditd-json.socket /etc/systemd/system/
+#   # Put the node IP and the scraper's CIDRs in auditd-json.socket first.
+#   systemctl daemon-reload && systemctl enable --now auditd-json.socket auditd-json
 #
 # Keep the binary a real file at /usr/local/bin/auditd-json and not a symlink,
 # audit rules and alerts see the resolved path in exe=.
@@ -16,6 +17,9 @@
 Description=Group auditd records into JSON events
 Documentation=https://github.com/monetr/auditd-json
 After=auditd.service
+# /metrics is served on the socket this passes in.
+Requires=auditd-json.socket
+After=auditd-json.socket
 
 [Service]
 # Ready once the audit log and output are open, then the main loop pings the
@@ -28,6 +32,9 @@ ExecStart=/usr/local/bin/auditd-json \
     --position=/var/lib/auditd-json/position.json
 Restart=always
 RestartSec=5s
+# A soft limit under MemoryMax. Near it the Go GC runs more often instead of
+# letting the heap grow into the OOM killer, it never makes the process exit.
+Environment=GOMEMLIMIT=96MiB
 
 # The only thing this user can read is the audit log, through auditd's
 # log_group. Don't use adm for this, that would also open up the journal and
@@ -44,7 +51,9 @@ TemporaryFileSystem=/var/log:ro
 BindReadOnlyPaths=/var/log/audit
 
 # No capabilities and no network. AF_UNIX stays for sd_notify, NOTIFY_SOCKET is
-# a path socket so it still works inside the private network namespace.
+# a path socket so it still works inside the private network namespace. The
+# metrics socket is made by systemd outside of this namespace and passed in, so
+# none of these apply to it, its access list is in auditd-json.socket.
 CapabilityBoundingSet=
 AmbientCapabilities=
 PrivateNetwork=yes

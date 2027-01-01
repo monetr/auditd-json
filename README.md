@@ -53,20 +53,34 @@ exact counts matter.
 
 The output rotates itself to `events.json.1` at `--max-output-size` (64 MiB).
 
-## Stats
+## Metrics
 
-Every minute (`--stats-interval`) it logs a JSON line to stdout, which ends up in the journal:
+Prometheus metrics are served at `/metrics` on the socket systemd passes in from
+[`auditd-json.socket`](deploy/systemd/auditd-json.socket). The service itself has no network, so without that socket
+there are no metrics. To try it locally, `systemd-socket-activate -l 127.0.0.1:9634 ./build/auditd-json ...`.
 
-`records_read`, `events_written`, `parse_errors`, `late_records`, `forced_flushes`, `extra_records`,
-`truncated_events`, `truncations` and `position_lost` are counts since the last stats line. `inflight` is how many
-events are still open and `lag_bytes` is how much of the current audit log file hasn't been read yet.
+| Metric | |
+|---|---|
+| `auditd_json_records_read_total` | Lines read from the audit log |
+| `auditd_json_events_written_total` | Events written to the output |
+| `auditd_json_parse_errors_total` | Lines written as `{"error": ...}` events, should stay 0 |
+| `auditd_json_late_records_total` | Records that came after their event was written, if this goes up `--idle-flush` is too short |
+| `auditd_json_forced_flushes_total` | Events written early because of `--max-inflight` or `--max-inflight-bytes` |
+| `auditd_json_extra_records_total` | Records put under `extra` |
+| `auditd_json_truncated_events_total` | Events cut down to fit Loki's line size limit |
+| `auditd_json_input_truncations_total` | Times the audit log was truncated |
+| `auditd_json_position_lost_total` | Times the saved position couldn't be found, should stay 0 |
+| `auditd_json_inflight_events` | Events still waiting for more records |
+| `auditd_json_inflight_bytes` | Bytes of audit log lines held by those events |
+| `auditd_json_lag_bytes` | How much of the current audit log file hasn't been read yet |
 
-`parse_errors` and `position_lost` should always be 0. If `late_records` isn't, `--idle-flush` is too short.
+The Go runtime and process metrics are there too.
 
 ## Install
 
-See [`deploy/systemd/auditd-json.service`](deploy/systemd/auditd-json.service). auditd's `log_group` has to be set to
-the `auditd-json` group so the service can read the audit log without any capabilities.
+See [`deploy/systemd/auditd-json.service`](deploy/systemd/auditd-json.service) and
+[`auditd-json.socket`](deploy/systemd/auditd-json.socket). auditd's `log_group` has to be set to the `auditd-json`
+group so the service can read the audit log without any capabilities.
 
 Release binaries are on the [releases page](https://github.com/monetr/auditd-json/releases) with a `.sha256` next to
 each one and a build provenance attestation:

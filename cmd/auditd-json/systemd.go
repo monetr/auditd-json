@@ -29,6 +29,32 @@ func sdNotify(state string) error {
 	return errors.Wrap(err, "failed to notify systemd")
 }
 
+// systemdListener returns the socket systemd passed in with socket activation,
+// or nil when there isn't one. systemd makes the socket outside of the
+// service's network namespace, so it works with PrivateNetwork=yes and
+// RestrictAddressFamilies=AF_UNIX.
+func systemdListener() (net.Listener, error) {
+	if os.Getenv("LISTEN_PID") != strconv.Itoa(os.Getpid()) {
+		return nil, nil
+	}
+
+	count, err := strconv.Atoi(os.Getenv("LISTEN_FDS"))
+	if err != nil || count < 1 {
+		return nil, nil
+	}
+
+	// Passed sockets start at file descriptor 3, only the first one is used.
+	file := os.NewFile(3, "systemd socket")
+	defer file.Close()
+
+	listener, err := net.FileListener(file)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to use the socket systemd passed in")
+	}
+
+	return listener, nil
+}
+
 // watchdogInterval returns systemd's watchdog interval for this process, or 0
 // if the watchdog is off.
 func watchdogInterval() time.Duration {

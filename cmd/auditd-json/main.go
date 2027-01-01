@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -13,8 +12,8 @@ import (
 	"github.com/pkg/errors"
 )
 
-// stats are counted between stats log lines and reset after each one, except
-// for inflight and lag_bytes which are read when the line is written.
+// stats count up from when the process started. Only the main loop touches
+// them, it publishes a copy for /metrics.
 type stats struct {
 	recordsRead     uint64
 	eventsWritten   uint64
@@ -37,7 +36,6 @@ func main() {
 		maxInflight      int
 		maxInflightBytes int
 		maxOutputSize    int64
-		statsInterval    time.Duration
 	}
 	flag.StringVar(
 		&arguments.input,
@@ -87,12 +85,6 @@ func main() {
 		64*1024*1024,
 		"Rotate the output to .1 once it is this big",
 	)
-	flag.DurationVar(
-		&arguments.statsInterval,
-		"stats-interval",
-		time.Minute,
-		"How often to log stats",
-	)
 	flag.Parse()
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -115,7 +107,6 @@ func main() {
 		arguments.maxInflight,
 		arguments.maxInflightBytes,
 		arguments.maxOutputSize,
-		arguments.statsInterval,
 	); err != nil {
 		log.Error("auditd-json failed", "err", err)
 		os.Exit(1)
@@ -130,9 +121,23 @@ func run(
 	flushDistance uint64,
 	maxInflight, maxInflightBytes int,
 	maxOutputSize int64,
-	statsInterval time.Duration,
 ) error {
 	counters := &stats{}
+
+	// Without a socket from auditd-json.socket there are no metrics, the
+	// service has no network of its own to listen on.
+	listener, err := systemdListener()
+	if err != nil {
+		return err
+	}
+
+	exporter := &metrics{}
+	if listener != nil {
+		stop := serveMetrics(log, listener, exporter)
+		defer stop()
+	} else {
+		log.Info("no socket from systemd, metrics are off")
+	}
 
 	saved, err := loadPosition(positionPath)
 	if err != nil {
@@ -208,30 +213,13 @@ func run(
 		return nil
 	}
 
-	logStats := func() {
-		log.Info("stats",
-			"records_read", counters.recordsRead,
-			"events_written", counters.eventsWritten,
-			"parse_errors", counters.parseErrors,
-			"late_records", counters.lateRecords,
-			"forced_flushes", counters.forcedFlushes,
-			"extra_records", counters.extraRecords,
-			"truncated_events", counters.truncatedEvents,
-			"truncations", counters.truncations,
-			"position_lost", counters.positionLost,
-			"inflight", len(group.pending),
-			"lag_bytes", input.lag(),
-		)
-		if err := sdNotify(fmt.Sprintf(
-			"STATUS=%d events written in the last %s, %d in flight",
-			counters.eventsWritten,
-			statsInterval,
-			len(group.pending),
-		)); err != nil {
-			log.Warn("failed to send status to systemd", "err", err)
-		}
-
-		*counters = stats{}
+	publish := func() {
+		exporter.publish(snapshot{
+			stats:         *counters,
+			inflight:      len(group.pending),
+			inflightBytes: group.pendingBytes,
+			lagBytes:      input.lag(),
+		})
 	}
 
 	if err := sdNotify("READY=1"); err != nil {
@@ -240,7 +228,6 @@ func run(
 
 	watchdog := watchdogInterval()
 	var lastPing, lastCheckpoint time.Time
-	lastStats := time.Now()
 	wait := time.NewTimer(0)
 	defer wait.Stop()
 
@@ -261,11 +248,8 @@ ReadLoop:
 			if err := checkpoint(); err != nil {
 				return err
 			}
-		}
 
-		if now.Sub(lastStats) >= statsInterval {
-			lastStats = now
-			logStats()
+			publish()
 		}
 
 		if watchdog > 0 && now.Sub(lastPing) >= watchdog/4 {
@@ -301,10 +285,5 @@ ReadLoop:
 		return err
 	}
 
-	if err := checkpoint(); err != nil {
-		return err
-	}
-
-	logStats()
-	return nil
+	return checkpoint()
 }
